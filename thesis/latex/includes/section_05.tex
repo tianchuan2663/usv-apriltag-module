@@ -1,0 +1,108 @@
+﻿% 第5章 岸端监测软件与系统验证
+
+\section{岸端监测软件与系统验证}
+
+\subsection{岸端监测软件设计}
+
+岸端监测软件采用Python 3和PySide6框架开发，运行在Windows PC上，主要承担状态监控、远程参数调节和实验数据记录三类工作。软件以TCP服务端身份监听9000端口，等待OpenMV视觉端主动接入；连接建立后持续接收遥测帧和图像帧，并在界面中显示目标距离、方位、云台姿态、系统状态以及实时曲线。
+
+为避免网络接收阻塞界面刷新，软件采用多线程结构：主线程运行PySide6事件循环，负责UI渲染和用户交互；TCP接收线程负责网络IO、字节流按帧分割和数据解析，并通过Qt信号机制将遥测数据、图像数据、心跳回复和断开事件异步推送至主线程。此外，软件在本地启动UDP命令代理并监听9001端口，外部脚本可通过UDP发送SET命令，再由监测软件转发至OpenMV，以支持自动化测试和批量标定。
+
+软件最终使用PyInstaller打包为单文件可执行程序，可在未安装Python环境的PC上运行。由于软件和视觉端之间采用文本帧协议，模块间耦合度较低；在适配遥测字段和命令格式后，该岸端程序也可作为类似近距离视觉定位系统的监测与调试工具。
+
+岸端软件中显示的雷达位置图、模拟舵角和模拟推力等可视化要素仅基于OpenMV回传的相对位姿计算得到，用于算法原型观察和上层控制思路验证，不与任何真实推进器或舵机执行机构连接。本文设计的定位模块仅承担视觉测量、云台追踪和数据上报，船体级闭环控制不在本文研究范围内。
+
+\subsection{监测界面与远程调参}
+
+软件主界面如图\ref{fig:pc-main}所示，整体由图像预览、状态数据、雷达位置图、参数控制区、日志区和实时曲线区组成。图像预览区显示OpenMV回传的JPEG画面及标签检测框；状态数据区列出标签ID、距离、水平/俯仰偏角、偏航角、帧率和最近一次更新时间等关键信息；雷达位置图以俯视方式显示目标相对方位和云台朝向；实时曲线区滚动显示最近一段时间内距离和辅助控制量的变化。
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]{chapter05/pc-monitor-main.png}
+    \caption{岸端监测软件主界面}
+    \label{fig:pc-main}
+\end{figure}
+
+雷达图根据云台水平角和测距结果估计目标在模块坐标系下的平面位置。水平偏角由云台角度换算得到，距离由OpenMV测距结果给出，二者共同确定目标的极坐标位置。该显示方式用于辅助操作人员观察目标是否处于云台中心附近，以及云台调整方向是否与目标方位一致。
+
+界面中显示的模拟舵角和模拟推力并非硬件实际输出量，而是软件根据当前相对位姿换算得到的辅助控制量。模拟舵角由水平偏角和距离估计得到，模拟推力由目标距离偏差估计得到；二者仅作为岸端辅助显示量和上层控制算法原型验证量，不接入推进器或舵机执行机构，也不作为实船推进控制输出。
+
+远程操控与标定界面如图\ref{fig:pc-tabs}所示，包含云台JOG操控、目标与PD参数配置、距离标定三个分页。云台操控页用于手动调整水平和俯仰角度，便于安装调试及异常情况下云台回中；参数配置页用于设置标签族、追踪目标ID、目标距离以及PD控制器参数；距离标定页根据已知实际距离采集$T_z$原始值，并计算新的K系数下发至OpenMV。上述功能减少了实验过程中反复刷写固件的需求，提高了调试效率。
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]{chapter05/pc-monitor-tabs.png}
+    \caption{操控界面三分页：云台操控（左）、参数调整（中）、距离标定（右）}
+    \label{fig:pc-tabs}
+\end{figure}
+
+软件还支持遥测数据和标定数据的CSV记录。遥测CSV包含PC时间、相对时间、状态、模式、标签ID、距离、X/Y偏移、偏航角、帧率、原始云台角度、水平/俯仰偏角、模拟舵角、模拟推力、RTT延迟和原始$T_z$值等字段，为后续实验分析提供原始数据；标定CSV则记录实际距离、$T_z$均值、K值、采样帧数和时间戳，便于复核测距标定过程。
+
+\subsection{通信机制与延迟验证}
+
+岸端软件接收线程以\texttt{\#}作为帧结束符对TCP字节流进行分割，并根据帧头区分三类数据：以\texttt{\$TAG}开头的遥测帧、以\texttt{\$IMG}开头的图像帧头和以\texttt{\$PONG}开头的心跳回复帧。遥测帧包含标签状态、距离、偏移、角度、帧率、云台角度、丢失计数、STM32在线标志和原始$T_z$值等字段；图像帧用于传输JPEG预览画面；心跳回复帧用于计算端到端响应时间。若超过5秒未收到任何数据，软件判定连接断开并重新进入监听状态。
+
+为验证WiFi TCP链路的端到端响应特性，软件内置PING/PONG延迟测量机制。PC端每隔2\,s发出一条\texttt{\$PING,<timestamp>\#}命令，OpenMV在主循环中收到后回复\texttt{\$PONG,<timestamp>\#}，PC端以两个时间戳的差值作为往返时间（RTT）。该RTT并非单纯网络传输延迟，而是同时包含AprilTag检测、UART发送、JPEG编码以及主循环调度等待等环节的端到端响应延迟。
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]{chapter05/latency-overview.png}
+    \caption{通信延迟分布（PING/PONG往返延迟均值299\,ms，95百分位494\,ms）}
+    \label{fig:exp5-latency}
+\end{figure}
+
+延迟测量实验在约350\,s时间窗口内共采集169次RTT数据，结果如图\ref{fig:exp5-latency}所示。RTT均值为299\,ms，标准差为117\,ms，中位数为307\,ms，95百分位为494\,ms。该RTT高于纯局域网传输延迟，主要原因包括两点：其一，PING命令到达时刻与OpenMV主循环处理时刻之间存在随机帧相位差，最大可接近一个检测周期；其二，WiFi协议栈排队和重传也会叠加到响应时间中。需要指出的是，遥测数据采用异步流式发送方式，OpenMV每完成一帧检测后主动发送一次数据，实际数据更新周期由检测帧率决定，不由RTT直接决定。
+
+上述RTT仅表示岸端命令发送至OpenMV并收到回复的端到端响应时间，不代表系统实时控制链路延迟。本系统承担实时控制（PD闭环）的链路为视觉端经UART直接连接控制端的链路，控制周期由检测帧率决定，约为50\,ms量级；WiFi链路主要承担遥测显示、参数调节和图像预览等非实时任务，对控制实时性影响较小。因此，299\,ms的RTT水平不会直接影响云台对目标的快速追踪；即使岸端出现弱网或断线，视觉端和控制端之间的UART闭环仍可独立工作。
+
+\FloatBarrier
+
+\subsection{本地显示模式}
+
+当系统不需要WiFi岸端监测时，可将代码中的\texttt{WIFI\_ENABLED}关闭并切换至本地LCD显示模式。OpenMV H7 Plus的WiFi扩展板和LCD扩展板共用同一组SPI引脚，因此两种模式在硬件上互斥。本地模式下，1.8寸SPI TFT彩屏负责显示相机画面、标签锁定状态和基本检测结果，AprilTag检测和UART数据发送仍保持运行，因此STM32端云台追踪不受影响。
+
+STM32控制端还配置了一块0.96寸I2C OLED，用于显示当前状态机状态以及部分关键遥测信息。在追踪锁定状态下，OLED显示标签ID、X/Y偏移量、距离D和偏航角W；在搜索、丢失等待、回中待机、手动控制以及通信断开等状态下，OLED切换至对应提示画面。图\ref{fig:local-display}给出了TFT彩屏和OLED的实际显示效果。
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.7\textwidth]{chapter05/local-display.png}
+    \caption{本地显示效果：TFT彩屏（左）与OLED状态屏（右）}
+    \label{fig:local-display}
+\end{figure}
+
+本地显示模式主要面向无岸端PC连接时的现场调试和状态确认。与岸端软件相比，该模式不能保存完整实验数据，也不支持远程调参；但在无网络连接条件下，仍可直接观察视觉端和控制端是否正常工作。
+
+\FloatBarrier
+
+\subsection{双模式帧率性能验证}
+
+为评估WiFi遥测和本地显示两种工作模式对OpenMV处理速度的影响，本文分别在两种模式下进行了连续运行帧率测试。WiFi模式实验持续约350\,s，覆盖近距离锁定、目标丢失和远距离锁定三种场景；本地模式实验持续约320\,s，使用相同类型的场景，并采用与WiFi模式相同的200\,ms采样间隔以便对比。WiFi模式的帧率统计结果见图\ref{fig:exp4-fps-wifi}。
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]{chapter05/wifi-fps-overview.png}
+    \caption{WiFi模式帧率性能（整体均值18.4\,FPS，标准差0.78\,FPS）}
+    \label{fig:exp4-fps-wifi}
+\end{figure}
+
+WiFi模式整体平均帧率为18.4\,FPS，标准差0.78\,FPS。分场景看，近距离锁定、目标丢失和远距离锁定三种情况下的平均帧率分别是18.0、18.7和18.4\,FPS。目标丢失时不需要做位姿解算，帧率反而稍高一些；远距离锁定时标签在画面里的成像变小，检测耗时增加，但整体波动仍然有限，说明WiFi遥测线程并没有明显阻塞到AprilTag检测主循环。
+
+本地显示模式的帧率统计结果见图\ref{fig:exp4-fps-local}。该模式下视觉端需要直接刷新TFT屏幕，同时仍向STM32发送UART目标数据，因此可用于评估LCD刷屏开销对检测帧率的影响。
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]{chapter05/local-fps-overview.png}
+    \caption{本地模式帧率性能（整体均值19.2\,FPS，标准差1.08\,FPS）}
+    \label{fig:exp4-fps-local}
+\end{figure}
+
+本地模式整体平均帧率为19.2\,FPS，标准差1.08\,FPS；近距离锁定、目标丢失和远距离锁定三种场景下分别为20.3、19.0和18.2\,FPS。与WiFi模式相比，本地模式整体均值略高，但更容易受到LCD刷屏和具体场景变化影响；该现象在远距离锁定阶段更为突出，其帧率下降幅度也大于WiFi模式。两种模式的整体对比如图\ref{fig:exp4-fps-comparison}所示。
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]{chapter05/fps-comparison.png}
+    \caption{WiFi模式与本地模式帧率对比}
+    \label{fig:exp4-fps-comparison}
+\end{figure}
+
+由图\ref{fig:exp4-fps-comparison}可见，WiFi遥测模式的帧率主要集中在18\textasciitilde 19\,FPS，整体稳定性较好；本地显示模式均值略高（19.2\,FPS），但分布范围更宽，约为17\textasciitilde 21\,FPS。两种模式均明显高于系统9\,Hz的视觉检测帧率指标，说明在AprilTag检测、串口通信和显示/遥测多任务并发条件下，OpenMV仍能够提供桌面验证所需的实时处理能力。

@@ -1,0 +1,175 @@
+\documentclass[UTF8,zihao=-4]{oucart}
+\usepackage{indentfirst}
+\usepackage{amsmath,amsfonts}
+\usepackage{textcomp}
+\usepackage{stfloats}
+\usepackage{url}
+\usepackage{verbatim}
+\usepackage{array}
+\usepackage{multirow} 
+\usepackage{newfloat}
+\usepackage{listings}
+\usepackage{float}
+% 统一浮动体排版参数：允许图表灵活浮动，减少正文中的大段空白
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.82}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.72}
+\renewcommand{\dbltopfraction}{0.92}
+\renewcommand{\dblfloatpagefraction}{0.72}
+\setcounter{topnumber}{4}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{6}
+\raggedbottom
+\usepackage{etoolbox}
+\usepackage{placeins}
+\usepackage{needspace}
+% 只用轻量约束避免标题孤立，避免章节/小节被过度推到新页
+\pretocmd{\section}{\FloatBarrier\Needspace{5\baselineskip}}{}{}
+\pretocmd{\subsection}{\Needspace{3\baselineskip}}{}{}
+\pretocmd{\subsubsection}{\Needspace{3\baselineskip}}{}{}
+\usepackage{pifont}
+\usepackage{adjustbox}
+\usepackage{graphicx}
+\usepackage{caption}
+\captionsetup{labelsep=quad,skip=4pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{8pt}
+\titlespacing*{\section}{0pt}{0.8\baselineskip}{0.45\baselineskip}
+\titlespacing*{\subsection}{0pt}{0.35\baselineskip}{0.2\baselineskip}
+\titlespacing*{\subsubsection}{0pt}{0.25\baselineskip}{0.15\baselineskip}
+\usepackage{subcaption}
+\usepackage[table]{xcolor}
+\usepackage{arydshln}
+\usepackage{setspace}
+\usepackage{enumitem}
+\setlist{nosep} 
+\usepackage[%
+colorlinks=false,        % 启用颜色链接（自动去掉边框）
+linkcolor=black,        % 内部链接（目录、交叉引用）为黑色
+citecolor=black,        % 参考文献引用为黑色
+urlcolor=black,         % URL链接为黑色
+filecolor=black,        % 文件链接为黑色
+pdfborder={0 0 0}       % 额外确保边框为0
+]{hyperref}
+\frenchspacing
+\setmainfont{Times New Roman}
+\usepackage[
+backend=biber,
+style=gb7714-2015,
+gbnamefmt=lowercase,
+doi=false,
+url=false
+]{biblatex}
+% 参考文献格式
+\AtBeginBibliography{
+	\zihao{-4}
+	\songti
+	\fixbaselineskip
+}
+\graphicspath{{images/}}
+\addbibresource{ref.bib}
+\title{基于AprilTag的无人船定位模块设计与制作}
+\entitle{Design and Production of an AprilTag-based USV Positioning Module}
+\author{梁杰健}
+\studentid{22090032017}
+\advisor{沙启鑫}
+\college{信息工程与科学学部}
+\department{微电子科学与工程}
+\nian{2026}
+\yue{5}
+\ri{20}
+
+\cnabstractkeywords{
+	近岸靠泊和双船对接需要无人船获得稳定的近距离相对定位信息。本文设计并制作了一种基于AprilTag的无人船定位辅助模块，系统由OpenMV视觉端、STM32控制端和PC岸端监测软件组成。视觉端识别TAG36H11标签，采用K系数法估计目标距离，并通过UART向控制端发送目标像素偏差；控制端基于有限状态机和二维PD控制驱动云台跟踪目标，并在目标丢失后执行搜索恢复；岸端软件通过WiFi TCP显示遥测数据、调节参数并记录实验结果。以80\,mm标签为对象开展测距、跟踪、丢失恢复、帧率和通信延迟测试。结果表明，模块在200\textasciitilde 900\,mm主要精度区间内测距相对误差低于0.5\%，云台可在阶跃偏移后约4\,s恢复至画面中心附近，两种显示模式下检测帧率均高于18\,FPS。该模块可为无人船近距离视觉对准与后续闭环控制研究提供实验平台。
+}{
+	AprilTag；无人船；视觉定位；云台控制；PD控制
+}
+\enabstractkeywords{
+	Close range docking and rendezvous of unmanned surface vehicles require stable relative positioning. This thesis designs and implements a positioning assistance module based on AprilTag, composed of an OpenMV vision unit, an STM32 control unit, and PC shore-side monitoring software. The vision unit detects TAG36H11 markers, estimates target distance with a calibrated K factor method, and sends pixel offsets to the controller through UART. The controller uses a finite state machine and a two-axis PD algorithm to drive the gimbal for target tracking and target loss recovery through search. The PC software displays telemetry, adjusts parameters, and records experimental data through WiFi TCP. Experiments with an 80\,mm tag evaluate ranging accuracy, tracking response, recovery after target loss, frame rate, and communication latency. Results show that the module keeps relative ranging error below 0.5\% in the main accuracy interval of 200--900\,mm, returns the gimbal close to the image center within about 4\,s after step-like offsets, and maintains visual detection rates above 18\,FPS in both display modes. The module provides an experimental platform for close range USV visual alignment and later closed-loop control research.
+}{
+	AprilTag; USV; Visual Positioning; Gimbal Control; PD Control
+}
+
+
+
+\begin{document}
+	
+	\pagestyle{plain}
+	\makecover % 封面
+%	\makesignature % 扉页
+	\makeabstract % 摘要
+	
+	% 目录
+
+	\tableofcontents
+	\newpage
+	
+	\pagenumbering{arabic}
+	\setcounter{page}{1}
+	
+	% 正文内容
+	% 建议使用 \input{<文件名>} 指令引用其他文件
+	\clearpage
+	\pagestyle{fancy}
+	\zihao{-4}
+	\songti
+	\fixbaselineskip
+	\setlength{\tabcolsep}{6pt}
+	\setlength{\floatsep}{10pt plus 2pt minus 2pt}
+	\setlength{\textfloatsep}{12pt plus 2pt minus 2pt}
+	\setlength{\intextsep}{12pt plus 2pt minus 2pt}
+	\input{includes/section_01}
+	\input{includes/section_02}
+	\input{includes/section_03}
+	\input{includes/section_04}
+	\input{includes/section_05}
+	\input{includes/section_06}
+	\newpage
+	\clearpage
+	\pagestyle{plain}
+	
+	% 参考文献
+	
+
+	\addcontentsline{toc}{nonumbersection}{\zihao{4}\songti{参考文献}}
+	{\centering
+	\zihao{-3}\fixbaselineskip\heiti 参考文献\par}
+	\defbibenvironment{bibliography}
+	{\list
+		{\printtext[labelnumberwidth]{%
+				\printfield{labelprefix}%
+				\printfield{labelnumber}}}
+		{%
+			\setlength{\labelwidth}{\labelnumberwidth}%
+			\setlength{\labelsep}{\biblabelsep}%
+			\setlength{\leftmargin}{\labelwidth}%
+			\addtolength{\leftmargin}{\labelsep}%
+			\setlength{\itemsep}{\bibitemsep}%
+			\setlength{\parsep}{\bibparsep}%
+			% 清零列表自身的顶部/段落额外间距
+			\setlength{\topsep}{0pt}%
+			\setlength{\partopsep}{0pt}%
+			\setlength{\itemsep}{0pt}%
+			\setlength{\parsep}{0pt}%
+			\setlength{\itemindent}{0pt}%
+			\setlength{\listparindent}{0pt}%
+			\setlength{\rightmargin}{0pt}%
+			\usecounter{instcount}%
+		}%
+	}
+	{\endlist}
+	{\item}
+	\printbibliography[heading=none]
+	\newpage
+	
+	% 致谢
+	\addcontentsline{toc}{nonumbersection}{\zihao{4}{\songti{致谢}}}
+	{\centering
+		\zihao{-3}{\heiti{致谢}}\par
+	}
+	\zihao{-4}
+	\songti
+	\fixbaselineskip
+
+\end{document}

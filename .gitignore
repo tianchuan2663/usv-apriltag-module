@@ -1,0 +1,60 @@
+# Local/private archives
+_archive/
+.codex/
+.windsurf/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# PC monitor build outputs
+build/
+dist/
+*.exe
+
+# Keil / embedded local state and build outputs
+*.uvoptx
+*.uvguix.*
+firmware/stm32-keil/**/Objects/
+firmware/stm32-keil/**/Listings/
+*.axf
+*.hex
+*.bin
+*.map
+*.lst
+*.o
+*.obj
+*.d
+*.crf
+*.lnp
+*.htm
+*.dep
+*.bak
+
+# LaTeX build outputs
+*-eps-converted-to.pdf
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.log
+*.out
+*.run.xml
+*.synctex.gz
+*.toc
+*.xdv
+*.fls
+*.fdb_latexmk
+*.nav
+*.snm
+*.vrb
+thesis/latex/main.pdf
+
+# OS/editor noise
+.DS_Store
+Thumbs.db

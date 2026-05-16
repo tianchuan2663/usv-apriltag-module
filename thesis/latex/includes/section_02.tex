@@ -1,0 +1,208 @@
+﻿% 第2章 系统总体方案设计
+
+\section{系统总体方案设计}
+
+\subsection{系统需求分析}
+
+本文设计的定位模块主要服务于无人船近岸靠泊和双船对接两类场景。这些工况下，目标和无人船之间的距离一般在0.2\textasciitilde 2\,m这一近距离区间内变化，模块需要把目标的距离、方位偏移和姿态角实时反馈给上层。考虑到所选标签的实际尺寸、OpenMV的片上算力以及桌面验证条件，把模块的设计指标定为以下几条：检测距离要覆盖200\textasciitilde 1300\,mm的工作范围，主要使用区间内的测距精度优于1\%，视觉检测和云台控制链路的数据更新频率不能低于9\,Hz，岸端遥测的发送周期则按实验需要灵活配置；此外还要具备目标丢失之后能自动搜索并恢复锁定的能力。
+
+模块在系统中扮演的是独立视觉定位前端的角色：在岸端遥测链路上输出目标距离$D$（毫米）、水平偏移$X$（毫米）、垂直偏移$Y$（毫米）和偏航角$W$（度）四个量；在云台控制链路上则使用图像像素偏差作为PD控制器的误差输入。这些相对位姿量可以让上游船体主控做航向和速度决策时使用。需要明确的是，模块自身不直接参与船体推进控制，运行也不依赖GNSS或者其它船载定位传感器。
+
+\subsection{三层架构设计}
+
+系统采用视觉端、控制端和岸端三层架构，各层通过UART和WiFi TCP两条通信链路连接，三层之间的硬件平台和职责划分如表\ref{tab:three-layer}所示。
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{p{0.1\textwidth}p{0.22\textwidth}p{0.53\textwidth}}
+        \hline
+        层级 & 硬件平台 & 主要职责 \\
+        \hline
+        视觉端 & OpenMV H7 Plus & AprilTag检测、K系数测距、UART通信、WiFi遥测、（TFT本地显示） \\
+        控制端 & STM32F103C8T6 & 七状态机、PD云台追踪、搜索策略、状态回传、（OLED状态显示） \\
+        岸端 & Windows PC & TCP接收、实时显示、参数调节、数据记录 \\
+        \hline
+    \end{tabular}
+    \caption{系统三层架构职责}
+    \label{tab:three-layer}
+\end{table}
+
+OpenMV H7 Plus以QQVGA（160$\times$120）分辨率采集图像，调用片上的AprilTag检测函数完成标签识别和位姿解算之后，一方面经UART把目标ID、距离和像素偏差发送给控制端，另一方面把更详细的遥测数据通过WiFi扩展板以TCP方式推送到岸端PC。
+
+控制端主要负责云台伺服控制。STM32F103C8T6接收视觉端发送的像素偏差后，运行PD控制算法并驱动二维云台调整指向，使目标尽量保持在画面中心附近。控制端的工作模式由七状态有限状态机统一管理，覆盖正常追踪、丢失等待、蛇形搜索和回中待机等工况，避免控制逻辑分散在多个标志变量中。
+
+岸端主要负责监测、调参和数据记录。PC端监测软件以TCP服务端模式监听视觉端连接，接收遥测帧后完成解析和可视化，界面提供雷达位置图和实时曲线两类视图，同时支持通过命令远程修改PD参数、追踪目标ID和发送频率等配置。考虑到现场调试时可能没有岸端PC，系统还保留本地显示模式：当WiFi未启用时，视觉端切换到1.8寸SPI TFT彩屏显示实时画面，控制端则在0.96寸I2C OLED上显示当前状态，便于在无网络连接条件下进行基础观察和调试。系统总体架构和各层之间的数据流向如图\ref{fig:system-arch}所示。
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.85\textwidth]{chapter02/system-architecture.png}
+    \caption{系统总体架构图}
+    \label{fig:system-arch}
+\end{figure}
+
+由图\ref{fig:system-arch}可见，系统功能被分解为视觉测量、云台控制和岸端监测三条相对独立的数据链路，后续硬件选型和通信设计均围绕这三条链路展开。
+
+\subsection{硬件选型与平台搭建}
+
+视觉端选用OpenMV H7 Plus模块。该模块板载STM32H743处理器（Cortex-M7内核，主频480\,MHz）和OV5640图像传感器，可在片上完成TAG36H11等常用AprilTag标签族的检测。无线通信部分采用WiFi扩展板实现，扩展板搭载ATWINC1500-MR210PB模块，通过SPI总线与OpenMV主控芯片连接，物理上以插接方式安装在OpenMV模块顶部，支持IEEE 802.11b/g/n协议。该扩展板除提供WiFi能力外，还额外引出一组UART接口和复位按键，OpenMV与STM32之间的串口通信即使用该UART接口。OpenMV使用MicroPython开发，便于快速构建原型，相关思路也已在室内定位\cite{yuanzhenbo2023openmv}和视觉跟踪\cite{yangshasha2025openmv}等嵌入式应用中得到验证。
+
+控制端选用常见的STM32F103C8T6最小系统板。该芯片基于Cortex-M3内核，主频72\,MHz，定时器和UART资源能够支撑二维舵机驱动及双向串口通信。选用该芯片主要考虑其成本较低、开发资料较丰富、外设接口满足本系统需求。
+
+根据视觉处理、控制执行、本地显示和供电分配需求，系统核心器件清单如表\ref{tab:components}所示。
+
+\begin{table}[!htbp]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{0.95}
+    \begin{tabular}{p{0.15\textwidth}p{0.3\textwidth}p{0.4\textwidth}}
+        \hline
+        类别 & 型号 & 关键参数 \\
+        \hline
+        视觉主控 & OpenMV H7 Plus & STM32H743 + OV5640 \\
+        WiFi扩展板 & ATWINC1500-MR210PB & SPI接口, 802.11b/g/n \\
+        控制主控 & STM32F103C8T6 & Cortex-M3, 72\,MHz \\
+        水平舵机 & PM20S & 270\textdegree, PWM控制 \\
+        垂直舵机 & MG90S & 180\textdegree, PWM控制 \\
+        本地OLED & 0.96寸IIC & 128$\times$64, SSD1306 \\
+        本地彩屏 & 1.8寸SPI TFT & 128$\times$160, ST7735 \\
+        降压模块 & XL4015 $\times$2 & 可调输出, 5A \\
+        \hline
+    \end{tabular}
+    \caption{系统核心器件清单}
+    \label{tab:components}
+\end{table}
+
+表\ref{tab:components}中的器件共同构成了本文定位模块的硬件基础，其中视觉处理、云台执行和状态显示分别对应后续通信、供电和结构设计中的接口需求。
+
+云台部分由3D打印件组装而成，水平和俯仰两个舵机分别安装在云台的水平轴和俯仰轴上。水平轴选用PM20S舵机（旋转范围270\textdegree{}，堵转力矩约20\,kg$\cdot$cm），用于承担俯仰轴舵机、旋转支架和OpenMV模块的整体重量，因此对输出力矩要求较高；同时270\textdegree{}旋转范围基本能够覆盖前方视场，满足全向搜索需求。俯仰轴选用MG90S舵机（旋转范围180\textdegree{}，自重14\,g），主要原因是俯仰方向实际工作角度较小，轻量化舵机可减小水平轴负载并间接改善动态响应。
+
+本地显示采用两块屏幕：0.96寸I2C OLED（128$\times$64像素）安装在STM32端，用于显示状态信息；1.8寸SPI TFT彩屏安装在OpenMV端，用于显示实时画面。OLED适合显示状态机编号、云台角度和通信状态等文字信息；TFT彩屏则用于在无岸端PC接入时直接观察视觉画面和标签识别效果。
+
+\FloatBarrier
+
+\subsection{供电方案}
+
+系统采用统一电源输入方案，供电框图如图\ref{fig:power}所示。外部电源经过总控开关（KCD1-104）后，分为两路XL4015降压模块：第一路输出5\,V，为OpenMV和STM32供电；第二路输出5.5\,V，为水平和垂直舵机供电。
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.7\textwidth]{chapter02/power-architecture.png}
+    \caption{系统供电框图}
+    \label{fig:power}
+\end{figure}
+
+舵机单独供电的主要原因是其在启动和堵转瞬间会产生较大的电流脉冲。若舵机和主控共用同一路电源，电压跌落可能影响主控芯片稳定性。两路降压模块输入端共地，因此系统具备统一参考地，无需额外进行隔离处理。
+
+\subsection{通信链路设计}
+
+系统中包含两条主要通信链路。一条是UART链路，连接视觉端和控制端；另一条是WiFi TCP链路，连接视觉端和岸端。两条链路在数据类型和命令分发上各有分工，整个系统中实际使用到的通信帧汇总在表\ref{tab:protocol}中。
+
+\begin{table}[!htbp]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{0.92}
+    \begin{tabular}{p{0.08\textwidth}>{\raggedright\arraybackslash}p{0.2\textwidth}>{\raggedright\arraybackslash}p{0.35\textwidth}p{0.18\textwidth}}
+        \hline
+        链路 & 方向 & 帧格式 & 用途 \\
+        \hline
+        UART & OpenMV $\to$ STM32 & \texttt{\$ID,D,X,Y,W\#} & 目标数据 \\
+        UART & STM32 $\to$ OpenMV & \texttt{\$SRV,Y,P,S\#} & 云台状态回传 \\
+        WiFi & OpenMV $\to$ PC & \texttt{\$TAG,...\#} (13字段) & 遥测 \\
+        WiFi & PC $\to$ OpenMV & \texttt{\$CMD,...\#} / \texttt{\$SET,...\#} & 命令/调参 \\
+        WiFi & PC $\to$ OpenMV & \texttt{\$PING,ts\#} & 心跳检测 \\
+        WiFi & OpenMV $\to$ PC & \texttt{\$PONG,ts\#} & 心跳回复 \\
+        \hline
+    \end{tabular}
+    \caption{通信协议汇总}
+    \label{tab:protocol}
+\end{table}
+
+由表\ref{tab:protocol}可知，UART链路负责视觉端与控制端之间的目标数据传输和云台状态回传，两端职责明确；WiFi链路则承担岸端遥测、命令下发以及心跳检测。以下分别说明两条链路的数据格式与各字段含义。
+
+\subsubsection{UART链路}
+
+OpenMV端采用UART3，STM32端采用USART1，两端均以115200\,bps进行双向通信。OpenMV向STM32发送的数据帧格式为\texttt{\$ID,D,X,Y,W\#}：ID为当前检测到的标签编号，D为经过K系数换算后的距离，X和Y为目标中心相对画面中心的水平/垂直像素偏差，W为标签的偏航角。当目标连续帧未被检测到时，视觉端发送\texttt{\$-1,0,0,0,0\#}通知控制端。
+
+反向链路中，STM32向OpenMV回传云台姿态和状态编号，帧头为\texttt{\$SRV}，字段依次为YAWx10、PITCHx10和STATE。其中YAWx10和PITCHx10分别表示水平、垂直舵机角度乘10后的整数值，用于减少串口帧解析和浮点传输开销；STATE为当前状态机编号。视觉端接收舵机姿态后，再通过WiFi转发给岸端PC显示。
+
+UART链路中的X/Y与WiFi遥测中的X/Y含义不同。前者表示标签中心相对图像中心的像素偏差（单位pixel），直接作为PD控制器误差量；后者表示位姿解算后换算得到的毫米级平移量（单位mm），主要用于岸端显示和数据记录。两组X/Y在单位和用途上存在差异，后续分析需按其单位和用途分别使用。
+
+\subsubsection{WiFi TCP链路}
+
+视觉端通过WiFi扩展板连接无线网络，以TCP客户端身份连接岸端PC的9000端口。遥测帧包含13个字段，涵盖目标信息、云台状态和系统状态，格式如下：
+\centerline{\small\texttt{\$TAG,ID,STATE,D,X,Y,W,FPS,PAN,TILT,LOST,STM32\_ONLINE,TZx1000\#}}
+各字段的含义如表\ref{tab:telemetry-fields}所示。
+
+\begin{table}[!htbp]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{0.86}
+    \begin{tabular}{p{0.18\textwidth}p{0.12\textwidth}p{0.55\textwidth}}
+        \hline
+        字段 & 单位 & 说明 \\
+        \hline
+        TAG & -- & 帧头标识，固定为\texttt{TAG} \\
+        ID & -- & 当前追踪的标签ID，$-$1表示未检测到目标 \\
+        STATE & -- & 有限状态机编号（0\textasciitilde 6） \\
+        D & mm & 目标距离 \\
+        X & mm & 水平偏移（位姿解算结果） \\
+        Y & mm & 垂直偏移（位姿解算结果） \\
+        W & \textdegree & 偏航角 \\
+        FPS & fps & 当前帧率 \\
+        PAN & 0.1\textdegree & 水平舵机角度$\times$10 \\
+        TILT & 0.1\textdegree & 垂直舵机角度$\times$10 \\
+        LOST & 次 & 连续丢失帧计数 \\
+        STM32\_ONLINE & -- & STM32在线标志（1/0） \\
+        TZx1000 & 0.001 & 原始$T_z$值$\times$1000 \\
+        \hline
+    \end{tabular}
+    \caption{遥测帧字段说明}
+    \label{tab:telemetry-fields}
+\end{table}
+
+除周期性遥测外，岸端PC还需要向视觉端发送回中、手动微调、参数设置和心跳检测等命令。其中云台极速回中命令的帧格式为\texttt{\$CMD,CENTER\#}，执行后云台立即复位到预设的中心角度位置；手动单步微调命令采用\mbox{\texttt{\$CMD,JOG,PAN,+N\#}}格式，其中N为正负整数步进值，正值表示顺时针方向旋转。远程修改PD控制器增益的命令帧格式为 \texttt{\$SET,PD,...\#}，一次可同时设置水平和垂直两轴共四个参数；心跳检测命令的帧格式为 \texttt{\$PING,ts\#}，用于测量端到端的往返通信延迟。视觉端接收到PD参数设置命令后，经解析通过UART透传至STM32，实现对控制端参数的远程在线调节。
+
+\FloatBarrier
+
+\subsection{机械结构设计}
+
+模块的机械结构使用Fusion 360进行三维建模，所有零件通过FDM 3D打印制造。结构设计的目标是在保证云台转动空间的同时，将视觉模块、控制板、电源降压模块和显示部件固定到同一底架上，减少桌面调试时因线缆拉扯造成的姿态变化。整体机械结构如图\ref{fig:mech}所示，主要包括二维云台组件（水平底座、垂直底座和旋转支架）、模块安装底架、STM32控制盒及盖板、XL4015降压模块盒及盖板、KCD1-104船型开关盒及0.96寸OLED屏幕支架。
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.68\textwidth]{chapter02/mechanical-design.png}
+    \caption{定位模块二维云台3D建模}
+    \label{fig:mech}
+\end{figure}
+
+图\ref{fig:mech}中的云台支架将相机安装位置布置在俯仰轴附近，使相机视轴随俯仰舵机同步转动；水平轴底座则承担整套俯仰组件的重量，因此在底部保留了较大的安装接触面。各控制盒与降压模块盒分布在底架两侧，既便于接线，也可降低单侧重量集中对水平舵机的影响。
+
+云台部分的设计重点是保证两个旋转轴的正交性和旋转平稳性。所有3D打印件的壁厚不低于3\,mm，以提高结构刚度并减少舵机动作时的弹性形变。该机械结构虽然仍属于桌面验证平台，但能够为后续云台控制实验提供稳定的安装基础。
+
+\subsection{引脚分配与关键接线}
+
+STM32F103C8T6的关键引脚分配如表\ref{tab:pinout}所示。
+
+\begin{table}[!htbp]
+    \centering
+    \begin{tabular}{p{0.2\textwidth}p{0.25\textwidth}p{0.4\textwidth}}
+        \hline
+        功能 & 引脚 & 说明 \\
+        \hline
+        USART1 TX & PA9 & 回传数据至OpenMV \\
+        USART1 RX & PA10 & 接收OpenMV数据 \\
+        水平舵机PWM & PA1 (TIM2\_CH2) & 50\,Hz, 500\textasciitilde 2500\,$\mu$s \\
+        垂直舵机PWM & PA2 (TIM2\_CH3) & 50\,Hz, 500\textasciitilde 2500\,$\mu$s \\
+        OLED SCL & PB8 & 软件IIC时钟 \\
+        OLED SDA & PB9 & 软件IIC数据 \\
+        \hline
+    \end{tabular}
+    \caption{STM32关键引脚分配}
+    \label{tab:pinout}
+\end{table}
+
+OpenMV端使用UART3（P4/P5引脚）与STM32通信，波特率115200。该UART信号通过WiFi扩展板上额外引出的串口接口与STM32连接，接线仅需TX和RX两根信号线。
+
+两端串口采用交叉连接方式：OpenMV的TX连接STM32的USART1 RX，OpenMV的RX连接STM32的USART1 TX，并共用公共地。两块主控均工作在3.3\,V逻辑电平，串口信号之间无需额外电平转换。云台舵机由STM32的TIM2通道输出50\,Hz PWM驱动，水平和垂直舵机分别占用PA1和PA2；OLED状态屏采用软件IIC，使用PB8和PB9两根GPIO，不占用其它UART和PWM外设。
+
+上述几类信号分开布置后，单一路径异常不易连带影响其他链路。实际接线时应优先固定电源线和地线，再依次连接UART、PWM和IIC信号线，以减少因线缆松动造成的通信异常或云台误动作。
